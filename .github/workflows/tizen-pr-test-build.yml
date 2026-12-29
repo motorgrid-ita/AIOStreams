@@ -1,0 +1,57 @@
+name: AIOStreams Tizen PR review verification
+on:
+  push:
+    branches:
+      - test/aerotizen-pr-review-build-20261229
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 2256
+            ref: eafb47fba0a7370ac59cc58bb17ecd91bb4e15ce
+          - pr: 2257
+            ref: 02c9b376d6a52c4c8ffee0330d3db8c72e789554
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter "@aiostreams/web..."
+      - run: node --test packages/tizen/tests/*.test.mjs
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - id: renderer
+        run: echo "tag=$(sed -n 's|^url=.*/releases/download/\([^/]*\)/.*|\1|p' packages/tizen/renderer.pin)" >>"$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: AIOStreams/renderer
+          ref: ${{ steps.renderer.outputs.tag }}
+          path: renderer
+          sparse-checkout: tizen
+          persist-credentials: false
+      - name: Build unsigned test package
+        env:
+          RendererDir: ${{ github.workspace }}/renderer
+        run: pnpm -F @aiostreams/tizen build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aiostreams-tizen-pr${{ matrix.pr }}-review-test
+          path: packages/tizen/out/*.tpk
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
