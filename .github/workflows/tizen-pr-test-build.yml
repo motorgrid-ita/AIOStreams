@@ -1,0 +1,48 @@
+name: AIOStreams Tizen PR test build
+on:
+  push:
+    branches:
+      - test/aerotizen-pr-build-20261229
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter "@aiostreams/web..."
+      - run: node --test packages/tizen/tests/aero-items.test.mjs
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - id: renderer
+        run: echo "tag=$(sed -n 's|^url=.*/releases/download/\([^/]*\)/.*|\1|p' packages/tizen/renderer.pin)" >>"$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: AIOStreams/renderer
+          ref: ${{ steps.renderer.outputs.tag }}
+          path: renderer
+          sparse-checkout: tizen
+          persist-credentials: false
+      - name: Build unsigned test package
+        env:
+          RendererDir: ${{ github.workspace }}/renderer
+        run: pnpm -F @aiostreams/tizen build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aiostreams-tizen-pr2257-test
+          path: packages/tizen/out/*.tpk
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
