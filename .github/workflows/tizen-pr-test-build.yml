@@ -15,9 +15,9 @@ jobs:
       matrix:
         include:
           - pr: 2256
-            ref: c09145c2b43c85d44a9d0074814b67742345d582
+            ref: 1fcdae15f9333ea67619e6dbf880972bc84e7fb9
           - pr: 2257
-            ref: fb39f116103b447d87ac040f329fe53829ccdbd4
+            ref: 3ab58d949a37dd40005ae9d1ce607d0af01ebe13
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
