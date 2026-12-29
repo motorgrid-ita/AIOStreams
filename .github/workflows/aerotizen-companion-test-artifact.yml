@@ -1,0 +1,38 @@
+name: AeroTizen companion hardware test artifact
+on:
+  push:
+    branches:
+      - test/aerotizen-launcher-artifact-20261229
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  launcher:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: motorgrid-ita/AeroTizen
+          ref: 12646f7c61094b199f2206cbd828ba84d263ef4a
+          path: launcher-src
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: launcher-src/package-lock.json
+      - name: Install launcher dependencies
+        working-directory: launcher-src
+        run: npm ci --no-audit --no-fund
+      - name: Build exact tested launcher source
+        working-directory: launcher-src
+        run: npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aerotizen-launcher-pr537-test
+          path: launcher-src/dist/launcher/
+          if-no-files-found: error
+          retention-days: 7
