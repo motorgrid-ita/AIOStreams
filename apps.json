@@ -1,0 +1,23 @@
+{
+  "packages": [
+    {
+      "id": "io.github.viren070.aiostreams",
+      "title": "AIOStreams",
+      "iconUri": "https://raw.githubusercontent.com/motorgrid-ita/AIOStreams/main/packages/webos/app/largeIcon.png",
+      "shortDescription": "The AIOStreams app for LG TVs.",
+      "manifest": {
+        "id": "io.github.viren070.aiostreams",
+        "version": "0.19.26315",
+        "type": "native",
+        "title": "AIOStreams",
+        "iconUri": "https://raw.githubusercontent.com/motorgrid-ita/AIOStreams/main/packages/webos/app/largeIcon.png",
+        "sourceUrl": "https://github.com/motorgrid-ita/AIOStreams",
+        "rootRequired": false,
+        "ipkUrl": "https://github.com/motorgrid-ita/AIOStreams/releases/download/webos-nightly/aiostreams-webos-nightly.ipk",
+        "ipkHash": {
+          "sha256": "35e30414357b5a57abc98db9fd58a928892220debde236885bd4579bf25992ba"
+        }
+      }
+    }
+  ]
+}
