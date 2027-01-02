@@ -87,7 +87,11 @@ sealed class TvPlayer
         Log.Write("player: loading from " + (Uri.TryCreate(url, UriKind.Absolute, out Uri from) ? from.Host : "?"));
         var next = new Player();
         player = next;
-        var diagnostic = audioDiagnostics = new AudioDiagnostics(load, m);
+        var diagnostic = audioDiagnostics = new AudioDiagnostics(load, m, text =>
+        {
+            if (load == loads) ShowAudioDiagnostic(text);
+        });
+        ShowAudioDiagnostic("In attesa dei dati del lettore...");
         try
         {
             next.Display = new Display(window);
@@ -223,6 +227,7 @@ sealed class TvPlayer
     {
         loads++;
         audioDiagnostics = null;
+        ShowAudioDiagnostic(null);
         (seeking, nextSeek, video, loaded) = (false, null, null, false);
         if (reporter != IntPtr.Zero) EcoreMainloop.RemoveTimer(reporter);
         reporter = IntPtr.Zero;
@@ -237,6 +242,20 @@ sealed class TvPlayer
         }
         catch (Exception error) { Log.Write("player: closing: " + error.Message); }
         last.Dispose();
+    }
+
+    // Test package only, private overlay. Never add, change or remove audio tracks.
+    void ShowAudioDiagnostic(string text)
+    {
+        try
+        {
+            send(new Dictionary<string, object>
+            {
+                ["type"] = "audio-diagnostic-overlay",
+                ["text"] = text,
+            });
+        }
+        catch (Exception) { }
     }
 
     void Ended(string reason, string error)

@@ -24,7 +24,9 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - name: Test diagnostic module
-        run: bash packages/tizen/tests/run-audio-diagnostics-tests.sh
+        run: |
+          bash packages/tizen/tests/run-audio-diagnostics-tests.sh
+          node packages/tizen/tests/audio-diagnostics-overlay.mjs
       - run: pnpm install --frozen-lockfile --filter "@aiostreams/web..."
       - id: renderer
         run: echo "tag=$(sed -n 's|^url=.*/releases/download/\([^/]*\)/.*|\1|p' packages/tizen/renderer.pin)" >>"$GITHUB_OUTPUT"

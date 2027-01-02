@@ -13,5 +13,29 @@
     },
     send: (message) => port.postMessage(JSON.stringify(message)),
   });
-  if (hear) port.onmessage = (event) => hear(event.data);
+  if (hear) {
+    port.onmessage = (event) => hear(event.data);
+    // Local to the isolated diagnostic TPK. No interaction, network or changes to playback.
+    let panel;
+    window.aiostreamsApp.subscribe((message) => {
+      if (message.type !== 'audio-diagnostic-overlay') return;
+      if (!message.text) {
+        panel?.remove();
+        panel = undefined;
+        return;
+      }
+      if (!document.body) return;
+      if (!panel) {
+        panel = document.createElement('div');
+        panel.id = 'aio-audio-diagnostic-overlay';
+        panel.style.cssText = 'position:fixed;top:3vh;right:3vw;z-index:2147483647;'
+          + 'max-width:48vw;padding:16px 22px;background:#111;color:#fff;'
+          + 'border:2px solid #ddd;border-radius:12px;box-shadow:0 3px 16px #0009;'
+          + 'font:600 max(16px,1.4vw)/1.45 sans-serif;white-space:pre-wrap;'
+          + 'overflow-wrap:anywhere;pointer-events:none;text-align:left;';
+        document.body.appendChild(panel);
+      }
+      panel.textContent = 'AUDIO TEST · TIZEN\n' + message.text;
+    });
+  }
 })();

@@ -16,10 +16,20 @@ bash packages/tizen/tests/run-audio-diagnostics-tests.sh
 pnpm -F @aiostreams/tizen build:inspectable
 ```
 
-Sign the generated `packages/tizen/out/io.github.motorgridita.aiodiagnostics-0.19.0.tpk` for the
+Sign the generated `packages/tizen/out/io.github.motorgridita.aiodiagnostics-0.19.1.tpk` for the
 test TV using the same developer certificate as for other TV packages. The inspectable variant's
 existing inspection endpoint is on the TV's loopback only. Close the daily app before launching
 the Audio Test app. Test with your authorized media.
+
+Version 0.19.1 also shows the local, read-only AUDIO TEST panel while playback runs.
+It reports the native selected track's number/language, the codec returned by StreamInfo,
+and audio channel count, sample rate and bitrate where exposed by the firmware. After a
+track change the panel is refreshed on advancing playback and once more after 1.5 seconds
+of playback. Unknown values stay unknown. Photograph the panel while listening to
+the selected language; no PC or log forwarding is needed. It disappears when playback stops.
+The codec API is stream-wide and firmware-dependent; the value alone is not proof of the
+codec of an omitted track or of decoded/passthrough output. Verify the original track
+metadata independently as below.
 
 ## On-device observations
 

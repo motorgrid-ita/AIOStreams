@@ -23,7 +23,8 @@ namespace Tizen.Multimedia
     }
     sealed class Stream
     {
-        public string GetAudioCodec() => "AC3";
+        public string Codec = "AC3";
+        public string GetAudioCodec() => Codec;
         public object GetAudioProperties() => new { Channels = 6, SampleRate = 48000, BitRate = 640000 };
     }
 }
@@ -46,12 +47,13 @@ static class Program
     static void Main()
     {
         const string secret = "https://example.invalid/?token=do-not-log";
+        var panels = new List<string>();
         var d = new AudioDiagnostics(1, new Dictionary<string, object>
         {
             ["audioLanguages"] = new List<object> { "it", "en", secret },
             ["url"] = secret,
             ["headers"] = new Dictionary<string, object> { ["Cookie"] = secret },
-        });
+        }, panels.Add);
         Check(Has("preferred=[it,en,?]"), "language sanitization");
 
         var p = new Player();
@@ -72,16 +74,31 @@ static class Program
         d.Observe(p, 500, "2");
         d.Observe(p, 1000, "2");
         Check(Log.Lines.Count(l => l.Contains("progress native_count")) == 1, "snapshot once during stable playback");
+        Check(panels.Count == 1 && panels[0].Contains("Traccia nativa: 2/3 (ita)")
+            && panels[0].Contains("Codec riportato: AC3"), "show only observed playback facts");
         d.Requested(2);
         p.AudioTrackInfo.Selected = 2;
+        p.StreamInfo.Codec = "audio/x-eac3";
         d.Observe(p, 1200, "3");
         Check(Log.Lines.Count(l => l.Contains("progress native_count")) == 2, "new native selection observed");
+        Check(panels.Last().Contains("Traccia nativa: 3/3 (eng)") &&
+            panels.Last().Contains("Codec riportato: audio/x-eac3"), "retain MIME codec names");
+        p.StreamInfo.Codec = "EAC3";
+        d.Observe(p, 2700, "3");
+        d.Observe(p, 3500, "3");
+        Check(panels.Count == 3 && panels.Last().Contains("Codec riportato: EAC3"),
+            "recheck once after a track has played for a moment");
+        p.StreamInfo.Codec = secret;
+        p.AudioTrackInfo.Selected = 0;
+        d.Observe(p, 4000, "1");
+        Check(panels.Last().Contains("Codec riportato: non disponibile"), "reject unsafe or unknown codec strings");
         Check(Has("audio_requested native_index=2"), "requested index");
         d.Error("AudioCodecNotSupported");
         d.LoadException(new InvalidOperationException(secret));
         Check(Has("native_error=AudioCodecNotSupported") && Has("load_exception=InvalidOperationException"),
             "typed error information");
-        Check(!Has(secret) && !Has("do-not-log") && !Has("secret URL"), "logs must not contain URLs or headers");
+        Check(!Has(secret) && !Has("do-not-log") && !Has("secret URL")
+            && panels.All(panel => !panel.Contains(secret)), "logs and UI must not contain URLs or headers");
         Console.WriteLine("audio diagnostics: all assertions passed");
     }
 }

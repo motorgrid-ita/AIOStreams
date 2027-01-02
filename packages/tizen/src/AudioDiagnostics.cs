@@ -17,14 +17,18 @@ sealed class AudioDiagnostics
             ?.GetValue(null) as IEnumerable)));
 
     readonly int load;
+    readonly Action<string> display;
     int? previousPosition;
     string observedSelection;
     bool observed;
+    bool confirmPending;
+    int observedPosition;
     int snapshots;
 
-    public AudioDiagnostics(int load, Dictionary<string, object> message)
+    public AudioDiagnostics(int load, Dictionary<string, object> message, Action<string> display = null)
     {
         this.load = load;
+        this.display = display;
         message.TryGetValue("audioLanguages", out object languages);
         Write("begin preferred=" + List(languages as IEnumerable<object>));
         // These are claims by the platform, not proof of decoding or HDMI passthrough.
@@ -47,17 +51,36 @@ sealed class AudioDiagnostics
             }
             // Codec and properties, when exposed, describe the current audio stream only.
             // Never guess that an omitted track has a particular codec.
-            string codec = count > 0 ? Read(() => Safe(Call(player.StreamInfo, "GetAudioCodec"))) : "?";
-            string properties = count > 0 ? Read(() =>
+            string codec = count > 0 ? Read(() => SafeCodec(Call(player.StreamInfo, "GetAudioCodec"))) : "?";
+            object properties = null;
+            if (count > 0)
             {
-                object p = Call(player.StreamInfo, "GetAudioProperties");
-                return "channels=" + Property(p, "Channels") + " rate=" + Property(p, "SampleRate")
-                    + " bitrate=" + Property(p, "BitRate");
-            }) : "channels=? rate=? bitrate=?";
+                try { properties = Call(player.StreamInfo, "GetAudioProperties"); }
+                catch (Exception) { }
+            }
+            string channels = Property(properties, "Channels");
+            string rate = Property(properties, "SampleRate");
+            string bitrate = Property(properties, "BitRate");
             Write(stage + " native_count=" + count + " native_selected=" + selected
-                + " native_tracks=[" + string.Join(",", tracks) + "] codec=" + codec + " " + properties);
+                + " native_tracks=[" + string.Join(",", tracks) + "] codec=" + codec
+                + " channels=" + channels + " rate=" + rate + " bitrate=" + bitrate);
+            if (stage.StartsWith("progress", StringComparison.Ordinal))
+            {
+                string language = selected >= 0 && selected < count
+                    ? Read(() => Safe(info.GetLanguageCode(selected))) : "?";
+                string selection = selected >= 0 && selected < count
+                    ? (selected + 1) + "/" + count + " (" + Show(language) + ")" : "nessuna / " + count;
+                Publish("Traccia nativa: " + selection + "\nCodec riportato: " + Show(codec)
+                    + "\nCanali: " + Show(channels) + "  |  Hz: " + Show(rate)
+                    + "\nBitrate audio (bit/s): " + Show(bitrate));
+            }
         }
-        catch (Exception error) { Write(stage + " native_tracks=unknown (" + error.GetType().Name + ")"); }
+        catch (Exception error)
+        {
+            Write(stage + " native_tracks=unknown (" + error.GetType().Name + ")");
+            if (stage.StartsWith("progress", StringComparison.Ordinal))
+                Publish("Dati audio non disponibili (" + error.GetType().Name + ")");
+        }
     }
 
     // Only the first progressing playback and changes of selected track warrant an extra observation.
@@ -66,12 +89,25 @@ sealed class AudioDiagnostics
     {
         bool progressed = previousPosition.HasValue && position > previousPosition.Value;
         previousPosition = position;
-        if (!progressed || snapshots >= 12 || (observed && selection == observedSelection)) return;
-        observed = true;
-        observedSelection = selection;
-        snapshots++;
-        Capture(player, "progress");
-        _ = Task.Run(() => Write("progress routes=" + Routes()));
+        if (!progressed || snapshots >= 24) return;
+        if (!observed || selection != observedSelection)
+        {
+            observed = true;
+            observedSelection = selection;
+            observedPosition = position;
+            confirmPending = true;
+            snapshots++;
+            Capture(player, "progress");
+            _ = Task.Run(() => Write("progress routes=" + Routes()));
+        }
+        else if (confirmPending && (long)position - observedPosition >= 1500)
+        {
+            // Some firmware exposes updated stream properties only after the new
+            // track has been playing for a moment. Observe once more, never switch it.
+            confirmPending = false;
+            snapshots++;
+            Capture(player, "progress-confirmed");
+        }
     }
 
     public void Requested(int nativeIndex) => Write("audio_requested native_index=" + nativeIndex);
@@ -91,7 +127,9 @@ sealed class AudioDiagnostics
     });
 
     static object Call(object owner, string method) => owner?.GetType().GetMethod(method, Type.EmptyTypes)?.Invoke(owner, null);
-    static string Property(object owner, string property) => Read(() => Safe(owner?.GetType().GetProperty(property)?.GetValue(owner)));
+    static string Property(object owner, string property) => Read(() => Safe(
+        owner?.GetType().GetProperty(property)?.GetValue(owner)
+        ?? owner?.GetType().GetField(property)?.GetValue(owner)));
 
     static string List(IEnumerable values) => values == null ? "?"
         : "[" + string.Join(",", values.Cast<object>().Take(64).Select(Safe)) + "]";
@@ -101,6 +139,21 @@ sealed class AudioDiagnostics
         if (value == null) return "?";
         string text = value.ToString();
         return text != null && Regex.IsMatch(text, @"\A[A-Za-z0-9 ._+\-]{1,48}\z") ? text : "?";
+    }
+
+    static string SafeCodec(object value)
+    {
+        string text = value as string;
+        return text != null && Regex.IsMatch(text, @"\A(?:audio/)?[A-Za-z0-9 ._+:()\-]{1,64}\z", RegexOptions.IgnoreCase)
+            ? text : "?";
+    }
+
+    static string Show(string value) => string.IsNullOrEmpty(value) || value.StartsWith("?") ? "non disponibile" : value;
+
+    void Publish(string text)
+    {
+        try { display?.Invoke(text); }
+        catch (Exception) { }
     }
 
     static string Read(Func<string> read)
