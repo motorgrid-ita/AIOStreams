@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using ElmSharp;
 using Tizen.Applications;
@@ -15,6 +16,7 @@ sealed class TvPlayer
     readonly Action<bool> showVideo;
     Player player;
     AudioDiagnostics audioDiagnostics;
+    CancellationTokenSource originalAudioRead;
     int loads;
     bool paused, buffering, seeking, loaded;
     bool pageSubtitles;
@@ -138,6 +140,7 @@ sealed class TvPlayer
             if (!paused) next.Start();
             loaded = true;
             buffering = false;
+            StartOriginalAudioRead(load, m, diagnostic);
             try { video = next.StreamInfo.GetVideoProperties(); }
             catch (Exception error) { Log.Write("player: video: " + error.Message); }
             string tracks = SendTracks();
@@ -227,6 +230,13 @@ sealed class TvPlayer
     {
         loads++;
         audioDiagnostics = null;
+        if (originalAudioRead != null)
+        {
+            try { originalAudioRead.Cancel(); }
+            catch (Exception) { }
+            originalAudioRead.Dispose();
+            originalAudioRead = null;
+        }
         ShowAudioDiagnostic(null);
         (seeking, nextSeek, video, loaded) = (false, null, null, false);
         if (reporter != IntPtr.Zero) EcoreMainloop.RemoveTimer(reporter);
@@ -242,6 +252,33 @@ sealed class TvPlayer
         }
         catch (Exception error) { Log.Write("player: closing: " + error.Message); }
         last.Dispose();
+    }
+
+    // Test only. The original source is inspected separately, after successful
+    // preparation; never delay native Start, change the URL, or share headers.
+    void StartOriginalAudioRead(int load, Dictionary<string, object> message, AudioDiagnostics diagnostic)
+    {
+        if (message.Flag("live") == true || message.Flag("preview") == true)
+        {
+            diagnostic.SetOriginal(new OriginalAudioResult("anteprima/live non analizzato"));
+            return;
+        }
+        string url = message.Text("url"), agent = null, cookie = null;
+        if (message.TryGetValue("headers", out object h) && h is Dictionary<string, object> headers)
+            foreach (var pair in headers)
+                if (pair.Key.Equals("User-Agent", StringComparison.OrdinalIgnoreCase)) agent = pair.Value as string;
+                else if (pair.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase)) cookie = pair.Value as string;
+        originalAudioRead = new CancellationTokenSource();
+        var token = originalAudioRead.Token;
+        _ = Task.Run(async () =>
+        {
+            if (token.IsCancellationRequested) return;
+            OriginalAudioResult result;
+            try { result = await OriginalAudioProbe.Read(url, agent, cookie, token); }
+            catch (Exception error) { result = new OriginalAudioResult("lettura non disponibile (" + error.GetType().Name + ")"); }
+            if (!token.IsCancellationRequested)
+                OnMain(load, () => diagnostic.SetOriginal(result));
+        });
     }
 
     // Test package only, private overlay. Never add, change or remove audio tracks.

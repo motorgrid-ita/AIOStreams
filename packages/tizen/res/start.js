@@ -29,9 +29,9 @@
         panel = document.createElement('div');
         panel.id = 'aio-audio-diagnostic-overlay';
         panel.style.cssText = 'position:fixed;top:3vh;right:3vw;z-index:2147483647;'
-          + 'max-width:48vw;padding:16px 22px;background:#111;color:#fff;'
+          + 'max-width:54vw;max-height:90vh;padding:14px 20px;background:#111;color:#fff;'
           + 'border:2px solid #ddd;border-radius:12px;box-shadow:0 3px 16px #0009;'
-          + 'font:600 max(16px,1.4vw)/1.45 sans-serif;white-space:pre-wrap;'
+          + 'font:600 max(15px,1.2vw)/1.28 sans-serif;white-space:pre-wrap;'
           + 'overflow-wrap:anywhere;pointer-events:none;text-align:left;';
         document.body.appendChild(panel);
       }

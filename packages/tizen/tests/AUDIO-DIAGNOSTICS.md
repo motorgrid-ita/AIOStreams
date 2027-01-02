@@ -16,7 +16,7 @@ bash packages/tizen/tests/run-audio-diagnostics-tests.sh
 pnpm -F @aiostreams/tizen build:inspectable
 ```
 
-Sign the generated `packages/tizen/out/io.github.motorgridita.aiodiagnostics-0.19.1.tpk` for the
+Sign the generated `packages/tizen/out/io.github.motorgridita.aiodiagnostics-0.19.2.tpk` for the
 test TV using the same developer certificate as for other TV packages. The inspectable variant's
 existing inspection endpoint is on the TV's loopback only. Close the daily app before launching
 the Audio Test app. Test with your authorized media.
@@ -30,6 +30,34 @@ the selected language; no PC or log forwarding is needed. It disappears when pla
 The codec API is stream-wide and firmware-dependent; the value alone is not proof of the
 codec of an omitted track or of decoded/passthrough output. Verify the original track
 metadata independently as below.
+
+### Original file comparison (0.19.2)
+
+The test app now reads the actual Matroska/WebM header independently of Tizen and
+displays the audio TrackEntry numbers, declared language, raw CodecID, channels if
+declared, and disabled flags. BCP47 overrides the legacy language; schema-default
+English is marked as a default, not confirmed spoken language. The panel compares
+the number of enabled Italian-tagged tracks to the number exposed with Italian
+labels by the native player, flagging unknown labels instead of inventing a mapping.
+Codec IDs such as A_DTS do not establish the DTS core/HD profile without a frame probe.
+Every parsed track is counted; the panel prioritizes Italian and shows up to eight
+entries (all are recorded in the filtered local log).
+
+The independent request starts after the native player has prepared and started;
+it uses the same input URL, at most 2 MiB via a verified HTTP 206 Range response,
+a 10-second cancellation deadline, and up to five redirects. It is cancelled when
+the load closes. Cookies are not forwarded across origins, HTTPS downgrade is
+refused, and URLs/headers are not shown or logged by the probe. No playback path,
+audio selection, or video data is changed. Because a redirecting/failover service
+may serve different content to a separate request, check the reported file size and
+source identity before drawing conclusions. A native list discrepancy is not itself
+proof that a decoder rejected a particular codec.
+
+If Tracks cannot be completely read in the bounded prefix, the server refuses
+Range, or the container is not MKV/WebM, the panel explicitly says "non verificato".
+It never treats incomplete metadata as zero tracks. MP4/MOV, HLS and other formats
+are not supported in this diagnostic phase; SeekHead-directed additional reads and
+frame-level audio profile probes are also not implemented.
 
 ## On-device observations
 

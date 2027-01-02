@@ -44,7 +44,7 @@ static class Program
 
     static bool Has(string value) => Log.Lines.Any(line => line.Contains(value));
 
-    static void Main()
+    static void Main(string[] args)
     {
         const string secret = "https://example.invalid/?token=do-not-log";
         var panels = new List<string>();
@@ -99,6 +99,20 @@ static class Program
             "typed error information");
         Check(!Has(secret) && !Has("do-not-log") && !Has("secret URL")
             && panels.All(panel => !panel.Contains(secret)), "logs and UI must not contain URLs or headers");
+        var source = OriginalAudioTests.Run(args).GetAwaiter().GetResult();
+        p.AudioTrackInfo.Languages = new[] { "eng", "spa" };
+        p.AudioTrackInfo.Selected = 0;
+        d.Capture(p, "progress");
+        d.SetOriginal(source);
+        Check(panels.Last().Contains("ITA attive — file: 1 | Tizen: 0")
+            && panels.Last().Contains("A_DTS")
+            && panels.Last().Contains("causa da verificare"), "independent original vs native comparison");
+        p.AudioTrackInfo.Languages = new[] { "eng", "und" };
+        d.Capture(p, "progress");
+        Check(panels.Last().Contains("etichette native ignote"), "untagged native audio is not confirmed missing");
+        d.SetOriginal(new OriginalAudioResult("Range non disponibile"));
+        Check(!panels.Last().Contains("ITA attive") && panels.Last().Contains("non verificato"),
+            "unverified file must never look like zero audio");
         Console.WriteLine("audio diagnostics: all assertions passed");
     }
 }

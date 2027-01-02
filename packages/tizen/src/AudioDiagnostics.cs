@@ -24,6 +24,10 @@ sealed class AudioDiagnostics
     bool confirmPending;
     int observedPosition;
     int snapshots;
+    OriginalAudioResult original;
+    string nativeDetail;
+    List<string> nativeLanguages;
+    int nativeCount;
 
     public AudioDiagnostics(int load, Dictionary<string, object> message, Action<string> display = null)
     {
@@ -70,17 +74,72 @@ sealed class AudioDiagnostics
                     ? Read(() => Safe(info.GetLanguageCode(selected))) : "?";
                 string selection = selected >= 0 && selected < count
                     ? (selected + 1) + "/" + count + " (" + Show(language) + ")" : "nessuna / " + count;
-                Publish("Traccia nativa: " + selection + "\nCodec riportato: " + Show(codec)
+                nativeCount = count;
+                nativeLanguages = tracks.Select(t => t.Substring(t.IndexOf(':') + 1)).ToList();
+                nativeDetail = "Traccia nativa: " + selection + "\nCodec riportato: " + Show(codec)
                     + "\nCanali: " + Show(channels) + "  |  Hz: " + Show(rate)
-                    + "\nBitrate audio (bit/s): " + Show(bitrate));
+                    + "\nBitrate audio (bit/s): " + Show(bitrate);
+                Render();
             }
         }
         catch (Exception error)
         {
             Write(stage + " native_tracks=unknown (" + error.GetType().Name + ")");
             if (stage.StartsWith("progress", StringComparison.Ordinal))
-                Publish("Dati audio non disponibili (" + error.GetType().Name + ")");
+            {
+                nativeLanguages = null;
+                nativeDetail = "Dati audio non disponibili (" + error.GetType().Name + ")";
+                Render();
+            }
         }
+    }
+
+    public void SetOriginal(OriginalAudioResult result)
+    {
+        original = result;
+        Write("original " + result.Status + " bytes=" + result.BytesRead
+            + " total_size=" + result.TotalSize + " redirect=" + result.Redirected + (result.Verified
+                ? " tracks=[" + string.Join(", ", result.Tracks.Select(t => t.Description)) + "]" : ""));
+        Render();
+    }
+
+    static bool Italian(string lang) => lang != null && Regex.IsMatch(lang, @"\A(?:it|ita)(?:-|\z)", RegexOptions.IgnoreCase);
+    static bool Unknown(string lang) => string.IsNullOrEmpty(lang) || lang.StartsWith("?")
+        || lang.Equals("und", StringComparison.OrdinalIgnoreCase) || lang.Equals("unknown", StringComparison.OrdinalIgnoreCase);
+
+    void Render()
+    {
+        var text = new List<string> { nativeDetail ?? "Dati nativi in attesa..." };
+        if (nativeLanguages != null)
+        {
+            text.Add("Tizen (" + nativeCount + "): " + string.Join(", ", nativeLanguages.Take(16))
+                + (nativeLanguages.Count > 16 || nativeCount > nativeLanguages.Count ? ", ..." : ""));
+        }
+        if (original == null) text.Add("\nFILE: lettura indipendente in corso...");
+        else if (!original.Verified) text.Add("\nFILE: " + original.Status + " (non verificato)");
+        else
+        {
+            var actual = original.Tracks;
+            // Italian tracks first; the count includes every parsed audio TrackEntry.
+            var visible = actual.OrderByDescending(t => t.Italian).Take(8).ToList();
+            text.Add("\nFILE: " + actual.Count + " audio · Tracks MKV/WebM"
+                + (original.TotalSize.HasValue ? " · " + (original.TotalSize.Value / 1073741824d).ToString("F2") + " GiB" : "")
+                + (original.Redirected ? " · redirect" : ""));
+            text.AddRange(visible.Select(t => t.Description));
+            if (actual.Count > visible.Count) text.Add("+" + (actual.Count - visible.Count) + " altre tracce");
+            if (nativeLanguages != null)
+            {
+                int fileIt = actual.Count(t => t.Italian && t.Enabled);
+                int nativeIt = nativeLanguages.Count(Italian);
+                text.Add("\nITA attive — file: " + fileIt + " | Tizen: " + nativeIt);
+                if (fileIt > nativeIt)
+                    text.Add(nativeLanguages.Any(Unknown) || nativeLanguages.Count < nativeCount
+                        ? "ITA non tutte identificabili (etichette native ignote)"
+                        : "Meno tracce ITA esposte da Tizen: causa da verificare");
+                else if (fileIt == 0) text.Add("Nessuna traccia attiva etichettata ITA nel file");
+            }
+        }
+        Publish(string.Join("\n", text));
     }
 
     // Only the first progressing playback and changes of selected track warrant an extra observation.

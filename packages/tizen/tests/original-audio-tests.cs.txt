@@ -1,0 +1,134 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+static class OriginalAudioTests
+{
+    static void Check(bool condition, string name)
+    { if (!condition) throw new Exception(name); }
+
+    static byte[] Join(params byte[][] data) => data.SelectMany(x => x).ToArray();
+    static byte[] UInt(ulong n)
+    {
+        var buffer = new List<byte> { (byte)n };
+        while ((n >>= 8) != 0) buffer.Insert(0, (byte)n);
+        return buffer.ToArray();
+    }
+    static byte[] Element(uint id, params byte[][] children)
+    {
+        var payload = Join(children);
+        int width = 1;
+        while ((ulong)payload.Length >= (1UL << (7 * width)) - 1) width++;
+        return Join(UInt(id), UInt((1UL << (7 * width)) | (ulong)(uint)payload.Length), payload);
+    }
+    static byte[] Text(uint id, string text) => Element(id, Encoding.ASCII.GetBytes(text));
+    static byte[] Num(uint id, ulong n) => Element(id, UInt(n));
+    static byte[] Audio(ulong i, string codec, string lang, string ietf = null, bool enabled = true) => Element(0xAE,
+        Num(0xD7, i), Num(0x83, 2), Text(0x86, codec), Num(0xB9, enabled ? 1UL : 0UL),
+        lang == null ? Array.Empty<byte>() : Text(0x22B59C, lang),
+        ietf == null ? Array.Empty<byte>() : Text(0x22B59D, ietf),
+        Element(0xE1, Num(0x9F, 6)));
+    static byte[] FileBytes(params byte[][] entries) => Join(
+        Element(0x1A45DFA3, Text(0x4282, "matroska")),
+        UInt(0x18538067), new byte[] { 0xFF }, // unknown-size Segment
+        Element(0xEC, new byte[150]), // skip padding
+        Element(0x1654AE6B, entries));
+
+    static HttpResponseMessage Partial(byte[] bytes)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
+        { Content = new ByteArrayContent(bytes) };
+        response.Content.Headers.ContentRange = new ContentRangeHeaderValue(0, bytes.Length - 1, bytes.Length + 100000);
+        return response;
+    }
+    sealed class FakeHandler : HttpMessageHandler
+    {
+        readonly Func<HttpRequestMessage, int, HttpResponseMessage> respond;
+        int calls;
+        public FakeHandler(Func<HttpRequestMessage, int, HttpResponseMessage> respond) { this.respond = respond; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Check(request.Headers.Range?.ToString() == "bytes=0-" + (OriginalAudioProbe.Cap - 1), "bounded range");
+            return Task.FromResult(respond(request, calls++));
+        }
+    }
+
+    public static async Task<OriginalAudioResult> Run(string[] args)
+    {
+        var video = Element(0xAE, Num(0xD7, 1), Num(0x83, 1), Text(0x86, "V_MPEG4/ISO/AVC"));
+        var bytes = FileBytes(video, Audio(2, "A_DTS", "eng", "it-IT"),
+            Audio(3, "A_AC3", "eng"), Audio(4, "A_EAC3", "ita", enabled: false),
+            Audio(5, "A_TRUEHD", null));
+        var parsed = MatroskaAudio.Parse(bytes);
+        Check(parsed.Verified && parsed.Tracks.Count == 4, "complete Tracks with video ignored");
+        Check(parsed.Tracks[0].Number == 2 && parsed.Tracks[0].Italian
+            && parsed.Tracks[0].Codec == "A_DTS" && parsed.Tracks[0].Channels == 6, "BCP47 overrides legacy");
+        Check(!parsed.Tracks[2].Enabled && parsed.Tracks[2].Italian, "disabled Italian explicitly identified");
+        Check(parsed.Tracks[3].Language == "eng" && parsed.Tracks[3].DefaultLanguage, "Matroska schema default annotated");
+        Check(!MatroskaAudio.Parse(bytes.Take(bytes.Length - 1).ToArray()).Verified, "truncated complete Tracks is unknown, never partial");
+        Check(!MatroskaAudio.Parse(FileBytes(video, Audio(1, "A_AC3", "ita"))).Verified, "duplicate track numbers invalid");
+        Check(!MatroskaAudio.Parse(new byte[] { 0, 0, 0, 20, 0x66, 0x74, 0x79, 0x70 }).Verified, "MP4 not misidentified");
+        Check(MatroskaAudio.Parse(FileBytes(video)).Verified && MatroskaAudio.Parse(FileBytes(video)).Tracks.Count == 0,
+            "verified complete video-only table distinct from unavailable");
+        Check(!MatroskaAudio.Parse(FileBytes()).Verified, "empty Tracks invalid");
+
+        var redirect = new FakeHandler((request, i) =>
+        {
+            if (i == 0)
+            {
+                Check(request.Headers.Contains("Cookie"), "cookie sent only to original host");
+                var res = new HttpResponseMessage(HttpStatusCode.Found);
+                res.Headers.Location = new Uri("https://media.example.invalid/video");
+                return res;
+            }
+            Check(!request.Headers.Contains("Cookie"), "cookie not forwarded across origins");
+            return Partial(bytes);
+        });
+        var actual = await OriginalAudioProbe.Read("https://origin.example.invalid/video", "Test", "auth=secret", CancellationToken.None, redirect);
+        Check(actual.Verified && actual.Redirected && actual.BytesRead == bytes.Length
+            && actual.TotalSize == bytes.Length + 100000, "read actual Tracks and resource size from range response");
+        var refused = await OriginalAudioProbe.Read("https://origin.example.invalid/video", null, null, CancellationToken.None,
+            new FakeHandler((r, i) => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) }));
+        Check(!refused.Verified && refused.BytesRead == 0, "HTTP 200 never read");
+        var badRange = await OriginalAudioProbe.Read("https://origin.example.invalid/video", null, null, CancellationToken.None,
+            new FakeHandler((r, i) =>
+            {
+                var res = Partial(bytes);
+                res.Content.Headers.ContentRange = new ContentRangeHeaderValue(1, bytes.Length, bytes.Length + 10);
+                return res;
+            }));
+        Check(!badRange.Verified && badRange.BytesRead == 0, "wrong range origin rejected");
+        var downgrade = await OriginalAudioProbe.Read("https://origin.example.invalid/video", null, null, CancellationToken.None,
+            new FakeHandler((r, i) =>
+            {
+                var res = new HttpResponseMessage(HttpStatusCode.Found);
+                res.Headers.Location = new Uri("http://origin.example.invalid/video");
+                return res;
+            }));
+        Check(!downgrade.Verified, "TLS downgrade refused");
+        // Test actual FFmpeg-muxed synthetic media when a fixture path is passed.
+        if (args.Length != 0)
+        {
+            using var f = File.OpenRead(args[0]);
+            var sample = new byte[(int)Math.Min(f.Length, OriginalAudioProbe.Cap)];
+            f.ReadExactly(sample);
+            var fixture = MatroskaAudio.Parse(sample);
+            Check(fixture.Verified && fixture.Tracks.Count == 3 && fixture.Tracks.Count(x => x.Italian) == 2,
+                "FFmpeg fixture has three audio tracks including two Italian");
+            Check(fixture.Tracks.Any(x => x.Italian && x.Codec == "A_DTS")
+                && fixture.Tracks.Any(x => x.Italian && x.Codec == "A_EAC3")
+                && fixture.Tracks.Any(x => !x.Italian && x.Codec == "A_AC3"), "fixture codecs match independent ffprobe");
+            Console.WriteLine("FFmpeg fixture: " + string.Join("; ", fixture.Tracks.Select(x => x.Description)));
+        }
+        Console.WriteLine("original audio metadata and bounded HTTP tests: all assertions passed");
+        return parsed;
+    }
+}
