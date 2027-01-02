@@ -1,0 +1,64 @@
+name: Tizen Audio Diagnostics (test only)
+
+on:
+  push:
+    branches: [dev/tizen-audio-diagnostics]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-build:
+    if: github.ref == 'refs/heads/dev/tizen-audio-diagnostics'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Test diagnostic module
+        run: bash packages/tizen/tests/run-audio-diagnostics-tests.sh
+      - run: pnpm install --frozen-lockfile --filter "@aiostreams/web..."
+      - id: renderer
+        run: echo "tag=$(sed -n 's|^url=.*/releases/download/\([^/]*\)/.*|\1|p' packages/tizen/renderer.pin)" >>"$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: AIOStreams/renderer
+          ref: ${{ steps.renderer.outputs.tag }}
+          path: renderer
+          sparse-checkout: tizen
+      - name: Build isolated inspectable TPK
+        working-directory: packages/tizen
+        env:
+          RendererDir: ${{ github.workspace }}/renderer
+        run: node scripts/build.mjs --inspectable
+      - name: Verify package identity
+        working-directory: packages/tizen/out
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          from xml.etree import ElementTree as ET
+          packages = list(Path('.').glob('*.tpk'))
+          assert len(packages) == 1
+          with ZipFile(packages[0]) as z:
+              assert z.testzip() is None
+              root = ET.fromstring(z.read('tizen-manifest.xml'))
+              assert root.attrib['package'] == 'io.github.motorgridita.aiodiagnostics'
+              assert root.find('{*}ui-application').attrib['appid'] == root.attrib['package']
+          PY
+          sha256sum *.tpk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aiostreams-tizen-audio-diagnostics
+          path: |
+            packages/tizen/out/*.tpk
+            packages/tizen/out/SHA256SUMS.txt
+          compression-level: 0

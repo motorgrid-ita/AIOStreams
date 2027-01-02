@@ -1,0 +1,87 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using Tizen.Multimedia;
+
+// Run the actual diagnostics source against a small native-player double.
+// The real Tizen SDK compilation remains a separate build step.
+namespace Tizen.Multimedia
+{
+    sealed class Player
+    {
+        public Tracks AudioTrackInfo { get; set; } = new Tracks();
+        public Stream StreamInfo { get; } = new Stream();
+    }
+    sealed class Tracks
+    {
+        public string[] Languages = Array.Empty<string>();
+        public int Selected { get; set; }
+        public bool Unavailable;
+        public int GetCount() => Unavailable ? throw new InvalidOperationException("secret URL") : Languages.Length;
+        public string GetLanguageCode(int index) => Languages[index];
+    }
+    sealed class Stream
+    {
+        public string GetAudioCodec() => "AC3";
+        public object GetAudioProperties() => new { Channels = 6, SampleRate = 48000, BitRate = 640000 };
+    }
+}
+
+static class Log
+{
+    public static readonly ConcurrentQueue<string> Lines = new ConcurrentQueue<string>();
+    public static void Write(string line) => Lines.Enqueue(line);
+}
+
+static class Program
+{
+    static void Check(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+
+    static bool Has(string value) => Log.Lines.Any(line => line.Contains(value));
+
+    static void Main()
+    {
+        const string secret = "https://example.invalid/?token=do-not-log";
+        var d = new AudioDiagnostics(1, new Dictionary<string, object>
+        {
+            ["audioLanguages"] = new List<object> { "it", "en", secret },
+            ["url"] = secret,
+            ["headers"] = new Dictionary<string, object> { ["Cookie"] = secret },
+        });
+        Check(Has("preferred=[it,en,?]"), "language sanitization");
+
+        var p = new Player();
+        d.Capture(p, "empty");
+        Check(Has("empty native_count=0 native_selected=-1"), "empty list is distinct from an error");
+        p.AudioTrackInfo.Unavailable = true;
+        d.Capture(p, "unavailable");
+        Check(Has("unavailable native_tracks=unknown"), "failed query must not look like zero tracks");
+        p.AudioTrackInfo.Unavailable = false;
+        p.AudioTrackInfo.Languages = new[] { "ita", "ita", "eng" };
+        p.AudioTrackInfo.Selected = 1;
+        d.Capture(p, "prepared");
+        Check(Has("native_count=3 native_selected=1 native_tracks=[0:ita,1:ita,2:eng]"),
+            "retain native indices even for duplicate languages");
+        Check(Has("codec=AC3 channels=6 rate=48000 bitrate=640000"), "read optional selected-stream properties");
+        d.Observe(p, 0, "2");
+        Check(!Has("progress native_count"), "do not log progress before time advances");
+        d.Observe(p, 500, "2");
+        d.Observe(p, 1000, "2");
+        Check(Log.Lines.Count(l => l.Contains("progress native_count")) == 1, "snapshot once during stable playback");
+        d.Requested(2);
+        p.AudioTrackInfo.Selected = 2;
+        d.Observe(p, 1200, "3");
+        Check(Log.Lines.Count(l => l.Contains("progress native_count")) == 2, "new native selection observed");
+        Check(Has("audio_requested native_index=2"), "requested index");
+        d.Error("AudioCodecNotSupported");
+        d.LoadException(new InvalidOperationException(secret));
+        Check(Has("native_error=AudioCodecNotSupported") && Has("load_exception=InvalidOperationException"),
+            "typed error information");
+        Check(!Has(secret) && !Has("do-not-log") && !Has("secret URL"), "logs must not contain URLs or headers");
+        Console.WriteLine("audio diagnostics: all assertions passed");
+    }
+}

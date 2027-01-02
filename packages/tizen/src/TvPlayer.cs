@@ -14,6 +14,7 @@ sealed class TvPlayer
     readonly Action<object> send;
     readonly Action<bool> showVideo;
     Player player;
+    AudioDiagnostics audioDiagnostics;
     int loads;
     bool paused, buffering, seeking, loaded;
     bool pageSubtitles;
@@ -86,6 +87,7 @@ sealed class TvPlayer
         Log.Write("player: loading from " + (Uri.TryCreate(url, UriKind.Absolute, out Uri from) ? from.Host : "?"));
         var next = new Player();
         player = next;
+        var diagnostic = audioDiagnostics = new AudioDiagnostics(load, m);
         try
         {
             next.Display = new Display(window);
@@ -101,7 +103,11 @@ sealed class TvPlayer
             }
             next.BufferingProgressChanged += (s, e) => OnMain(load, () => { buffering = e.Percent < 100; Report(); });
             next.PlaybackCompleted += (s, e) => OnMain(load, () => Ended("eof", null));
-            next.ErrorOccurred += (s, e) => OnMain(load, () => Ended("error", e.Error.ToString()));
+            next.ErrorOccurred += (s, e) => OnMain(load, () =>
+            {
+                diagnostic.Error(e.Error);
+                Ended("error", e.Error.ToString());
+            });
             next.PlaybackInterrupted += (s, e) => OnMain(load, () => Ended("error", "interrupted: " + e.Reason));
             next.SubtitleUpdated += (s, e) => OnMain(load, () => send(new Dictionary<string, object>
             {
@@ -121,6 +127,7 @@ sealed class TvPlayer
             Report();
             await next.PrepareAsync();
             if (load != loads) return;
+            diagnostic.Capture(next, "prepared");
             if (startMs > 0) await next.SetPlayPositionAsync(startMs, false);
             if (load != loads) return;
             if (speed != 1) next.SetPlaybackRate(speed);
@@ -138,7 +145,11 @@ sealed class TvPlayer
         }
         catch (Exception error)
         {
-            if (load == loads) Ended("error", error.Message);
+            if (load == loads)
+            {
+                diagnostic.LoadException(error);
+                Ended("error", error.Message);
+            }
         }
     }
 
@@ -166,7 +177,10 @@ sealed class TvPlayer
             if (State is PlayerState state && state != PlayerState.Idle) player.SetPlaybackRate(speed);
         }
         if (player != null && int.TryParse(m.Text("audio"), out int audio))
+        {
+            audioDiagnostics?.Requested(audio - 1);
             player.AudioTrackInfo.Selected = audio - 1;
+        }
         if (m.Flag("pageSubtitles") is bool page) pageSubtitles = page;
         // It has no way to show none, and the page takes none of its lines then.
         if (player != null && int.TryParse(m.Text("subtitle"), out int subtitle))
@@ -208,6 +222,7 @@ sealed class TvPlayer
     void Close()
     {
         loads++;
+        audioDiagnostics = null;
         (seeking, nextSeek, video, loaded) = (false, null, null, false);
         if (reporter != IntPtr.Zero) EcoreMainloop.RemoveTimer(reporter);
         reporter = IntPtr.Zero;
@@ -253,6 +268,8 @@ sealed class TvPlayer
                 state["durationMs"] = player.StreamInfo.GetDuration();
                 state["audio"] = Selected(Count(player.AudioTrackInfo.GetCount), () => player.AudioTrackInfo.Selected);
                 state["subtitle"] = Selected(Count(player.SubtitleTrackInfo.GetCount), () => player.SubtitleTrackInfo.Selected);
+                if (now == PlayerState.Playing && !buffering && !seeking && state["positionMs"] is int position)
+                    audioDiagnostics?.Observe(player, position, state["audio"] as string);
                 if (video is VideoStreamProperties shown && shown.Size.Width > 0)
                 {
                     state["videoWidth"] = (double)shown.Size.Width;

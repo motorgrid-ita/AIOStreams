@@ -81,6 +81,6 @@ mkdirSync(out, { recursive: true });
 const built = readdirSync(join(root, 'bin/Release'), {
   recursive: true,
 }).find((name) => String(name).endsWith('.tpk'));
-const name = `io.github.viren070.aiostreams-${version}.tpk`;
+const name = `io.github.motorgridita.aiodiagnostics-${version}.tpk`;
 cpSync(join(root, 'bin/Release', String(built)), join(out, name));
 console.log(`out/${name}`);
